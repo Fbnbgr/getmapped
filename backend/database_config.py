@@ -17,7 +17,7 @@ def database_configuration():
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS maps (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                idn INTEGER UNIQUE,
+                idn TEXT UNIQUE,
                 titel TEXT,
                 herausgeber TEXT,
                 jahr INTEGER,
@@ -31,7 +31,7 @@ def database_configuration():
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS points (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                idn INTEGER,
+                idn TEXT,
                 titel TEXT,
                 jahr INTEGER,
                 breitengrad REAL,

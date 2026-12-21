@@ -20,7 +20,7 @@ logging.basicConfig(level=logging.INFO)
 SRU_BASE = "https://sru.bsz-bw.de/cbss!xpn=online"
 SRU_USER = os.getenv("SRU_USER")
 SRU_PASS = os.getenv("SRU_PASS")
-SRU_DELAY_MS = float(os.getenv("SRU_DELAY_MS", 0.25))
+SRU_DELAY_MS = float(os.getenv("SRU_DELAY_MS", 250))/1000
 import_flag = os.environ.get("SKIP_IMPORT", "false").lower()
 
 # path setup
@@ -41,8 +41,11 @@ def fetch_SRU_record(ppn):
         "query": f"pica.ppn={ppn}"
 
     }
-    response = requests.get(SRU_BASE, params=params)
+    started_at = time.monotonic()
+    logger.info("SRU-Anfrage für IDN %s gestartet", ppn)
+    response = requests.get(SRU_BASE, params=params, timeout=(5, 30))
     response.raise_for_status()
+    # logger.info("SRU-Anfrage für IDN %s dauerte %.2f Sekunden", ppn, time.monotonic() - started_at)
     time.sleep(SRU_DELAY_MS)
     return response.content
 
@@ -240,10 +243,11 @@ def parse_pica_coordinated(raw):
 if __name__ == "__main__":
     # setup
     logger.info(f"Los gehts...")
-    print((fetch_SRU_record(860962660)))
-    print(parse_pica_record_maps(fetch_SRU_record(860962660)))
-    # print(db.read_from_database(861032985))
     db.database_configuration()
+
+    # idn = 1919885218
+    # print(parse_pica_record_maps(fetch_SRU_record(idn)))
+    # print(db.read_from_database(1938354303))
     if not env_path.exists():
         logger.info(".env file nicht vorhanden")
     else:
