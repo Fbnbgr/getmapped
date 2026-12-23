@@ -21,6 +21,7 @@ SRU_BASE = "https://sru.bsz-bw.de/cbss!xpn=online"
 SRU_USER = os.getenv("SRU_USER")
 SRU_PASS = os.getenv("SRU_PASS")
 SRU_DELAY_MS = float(os.getenv("SRU_DELAY_MS", 250))/1000
+SRU_MAX_ATTEMPTS = 3
 import_flag = os.environ.get("SKIP_IMPORT", "false").lower()
 
 # path setup
@@ -28,6 +29,17 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 kartenPath = os.path.join(BASE_DIR, os.getenv("kartenPath", "data/kartendaten.csv"))
 punktePath = os.path.join(BASE_DIR, os.getenv("punktePath", "data/punktedaten.csv"))
 env_path = Path(BASE_DIR) / ".env"
+
+coordinate_logger = logging.getLogger(f"{__name__}.coordinates")
+coordinate_logger.setLevel(logging.WARNING)
+coordinate_logger.propagate = False
+if not coordinate_logger.handlers:
+    coordinate_log_path = Path(BASE_DIR) / "data" / "coordinate_errors.log"
+    coordinate_handler = logging.FileHandler(coordinate_log_path, encoding="utf-8")
+    coordinate_handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s:%(name)s:%(message)s")
+    )
+    coordinate_logger.addHandler(coordinate_handler)
 
 # get XML-Record from SRU API from BSZ
 def fetch_SRU_record(ppn):
@@ -43,8 +55,25 @@ def fetch_SRU_record(ppn):
     }
     started_at = time.monotonic()
     logger.info("SRU-Anfrage für IDN %s gestartet", ppn)
-    response = requests.get(SRU_BASE, params=params, timeout=(5, 30))
-    response.raise_for_status()
+    for attempt in range(1, SRU_MAX_ATTEMPTS + 1):
+        try:
+            response = requests.get(SRU_BASE, params=params, timeout=(10, 30))
+            response.raise_for_status()
+            break
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as error:
+            if attempt == SRU_MAX_ATTEMPTS:
+                logger.error(
+                    "SRU-Anfrage für IDN %s nach %s Versuchen fehlgeschlagen: %s",
+                    ppn, SRU_MAX_ATTEMPTS, error
+                )
+                raise
+
+            retry_delay = attempt
+            logger.warning(
+                "SRU-Anfrage für IDN %s fehlgeschlagen (%s); neuer Versuch in %s Sekunden (%s/%s)",
+                ppn, error, retry_delay, attempt, SRU_MAX_ATTEMPTS
+            )
+            time.sleep(retry_delay)
     # logger.info("SRU-Anfrage für IDN %s dauerte %.2f Sekunden", ppn, time.monotonic() - started_at)
     time.sleep(SRU_DELAY_MS)
     return response.content
@@ -183,6 +212,7 @@ def parse_pica_record_maps(xml):
         "laengengrad": None,
         "koordinaten": {}
     }
+    coordinate_warnings = []
     
     for df in tree.xpath("//*[local-name()='datafield']"):
         tag = df.get("tag")
@@ -215,25 +245,61 @@ def parse_pica_record_maps(xml):
             result["herausgeber"] = subfields.get("n")
 
         elif target_key == "koordinaten":
-            result["koordinaten"] = {
-                "west": parse_pica_coordinated(subfields.get("a")),
-                "ost":  parse_pica_coordinated(subfields.get("b")),
-                "nord": parse_pica_coordinated(subfields.get("c")),
-                "sued": parse_pica_coordinated(subfields.get("d")),
+            coordinate_fields = {
+                "a": "west",
+                "b": "ost",
+                "c": "nord",
+                "d": "sued",
             }
+            result["koordinaten"] = {}
+            for code, direction in coordinate_fields.items():
+                raw_coordinate = subfields.get(code)
+                parsed_coordinate = parse_pica_coordinated(raw_coordinate)
+                result["koordinaten"][direction] = parsed_coordinate
+                if code in subfields and parsed_coordinate is None:
+                    coordinate_warnings.append((tag, occ, code, raw_coordinate))
+
+            unexpected_subfields = {
+                code: value
+                for code, value in subfields.items()
+                if code not in coordinate_fields
+            }
+            if unexpected_subfields or not any(code in subfields for code in coordinate_fields):
+                logger.warning(
+                    "Unerwartete oder fehlende Koordinaten-Unterfelder in MARC-Feld %s/%s: %r",
+                    tag, occ, subfields
+                )
+
+    for tag, occ, code, raw_coordinate in coordinate_warnings:
+        coordinate_logger.warning(
+            "IDN %s: Koordinate nicht erkannt: MARC-Feld %s/%s, Unterfeld $%s=%r",
+            result["idn"], tag, occ, code, raw_coordinate
+        )
+
     return result
 
 def parse_pica_coordinated(raw):
     if not raw:
         return None
 
-    COORD_PATTERN = re.compile(r"\A\[?\s*([NSEWO])\s*(\d+)\s+(\d+)\s*\]?\Z", re.IGNORECASE)
+    DEGREE_COORD_PATTERN = re.compile(r"\A\[?\s*([NSEWO])\s*(\d{3})\s*\]?\Z", re.IGNORECASE)
+    degree_match = DEGREE_COORD_PATTERN.fullmatch(raw.strip())
+    if degree_match:
+        hemisphere, degrees = degree_match.groups()
+        value = float(degrees)
+        if hemisphere.upper() in ("S", "W"):
+            value = -value
+        return value
+
+    COORD_PATTERN = re.compile(r"\A\[?\s*([NSEWO])\s*(\d+)\s+(\d+)(?:\s+(\d+))?\s*\]?\Z", re.IGNORECASE)
     match = COORD_PATTERN.fullmatch(raw.strip())
     if not match:
         return None
 
-    hemisphere, degrees, minutes = match.groups()
+    hemisphere, degrees, minutes, seconds = match.groups()
     value = int(degrees) + int(minutes) / 60
+    if seconds is not None:
+        value += int(seconds) / 3600
 
     if hemisphere.upper() in ("S", "W"):
         value = -value

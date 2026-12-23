@@ -42,6 +42,7 @@ Danach öffne: http://localhost:3000
 ### Konfiguration
 
 Für den Import über den SRU-Service wird eine Datei mit Umgebungsvariablen benötigt. Eine Vorlage liegt als [backend/.env.example](backend/.env.example) vor.
+Nicht erkannte Koordinaten werden in `backend/data/coordinate_errors.log` protokolliert.
 
 Beispiel:
 
