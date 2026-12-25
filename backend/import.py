@@ -41,6 +41,17 @@ if not coordinate_logger.handlers:
     )
     coordinate_logger.addHandler(coordinate_handler)
 
+errors_logger = logging.getLogger(f"{__name__}.errors")
+errors_logger.setLevel(logging.ERROR)
+errors_logger.propagate = False
+if not errors_logger.handlers:
+    errors_log_path = Path(BASE_DIR) / "data" / "errors.log"
+    errors_handler = logging.FileHandler(errors_log_path, encoding="utf-8")
+    errors_handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s:%(name)s:%(message)s")
+    )
+    errors_logger.addHandler(errors_handler)
+
 # get XML-Record from SRU API from BSZ
 def fetch_SRU_record(ppn):
     params = {
@@ -77,6 +88,13 @@ def fetch_SRU_record(ppn):
     # logger.info("SRU-Anfrage für IDN %s dauerte %.2f Sekunden", ppn, time.monotonic() - started_at)
     time.sleep(SRU_DELAY_MS)
     return response.content
+
+def log_unmapped_fields(idn, fields):
+    for tag, occurrence, field_content in fields:
+        errors_logger.error(
+            "IDN %s: Feld nicht im Mapping (MARC-Feld %s/%s): %s",
+            idn or "unbekannt", tag, occurrence, field_content
+        )
 
 # main function: imports map data and points data and imports them to the database if not already existing
 def importMapsData():
@@ -143,6 +161,7 @@ def parse_pica_record_points(xml):
         "reihe": None,
         "fundstelle": None
     }
+    unmapped_fields = []
 
     for df in tree.xpath("//*[local-name()='datafield']"):
         tag = df.get("tag")
@@ -152,6 +171,9 @@ def parse_pica_record_points(xml):
         target_key = FIELD_MAP.get((tag, occ)) or FIELD_MAP.get((tag, None))
         # ignore, wenn kein match
         if target_key is None:
+            unmapped_fields.append(
+                (tag, occ, etree.tostring(df, encoding="unicode"))
+            )
             continue
 
         subfields = {
@@ -183,7 +205,8 @@ def parse_pica_record_points(xml):
             if subfields.get("h"):
                 teile.append(f"Seiten {subfields['h']}")
             result["fundstelle"] = ", ".join(teile)
-        
+
+    log_unmapped_fields(result["idn"], unmapped_fields)
     return result
 
 # parser for XML file to db ready Dict
@@ -213,6 +236,7 @@ def parse_pica_record_maps(xml):
         "koordinaten": {}
     }
     coordinate_warnings = []
+    unmapped_fields = []
     
     for df in tree.xpath("//*[local-name()='datafield']"):
         tag = df.get("tag")
@@ -222,6 +246,9 @@ def parse_pica_record_maps(xml):
         target_key = FIELD_MAP.get((tag, occ)) or FIELD_MAP.get((tag, None))
         # ignore, wenn kein match
         if target_key is None:
+            unmapped_fields.append(
+                (tag, occ, etree.tostring(df, encoding="unicode"))
+            )
             continue
 
         subfields = {
@@ -265,9 +292,8 @@ def parse_pica_record_maps(xml):
                 if code not in coordinate_fields
             }
             if unexpected_subfields or not any(code in subfields for code in coordinate_fields):
-                logger.warning(
-                    "Unerwartete oder fehlende Koordinaten-Unterfelder in MARC-Feld %s/%s: %r",
-                    tag, occ, subfields
+                unmapped_fields.append(
+                    (tag, occ, etree.tostring(df, encoding="unicode"))
                 )
 
     for tag, occ, code, raw_coordinate in coordinate_warnings:
@@ -276,6 +302,7 @@ def parse_pica_record_maps(xml):
             result["idn"], tag, occ, code, raw_coordinate
         )
 
+    log_unmapped_fields(result["idn"], unmapped_fields)
     return result
 
 def parse_pica_coordinated(raw):

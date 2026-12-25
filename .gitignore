@@ -5,3 +5,5 @@
 /backend/check_db.js
 /backend/node_modules
 backend/__pycache__
+/backend/data/*.log
+/backend/data/maps.db
