@@ -43,7 +43,6 @@ Danach öffne: http://localhost:3000
 
 Für den Import über den SRU-Service wird eine Datei mit Umgebungsvariablen benötigt. Eine Vorlage liegt als [backend/.env.example](backend/.env.example) vor.
 Nicht erkannte Koordinaten werden in `backend/data/coordinate_errors.log` protokolliert.
-Nicht zugeordnete MARC-Felder und unerwartete Koordinaten-Unterfelder werden mit IDN und Feldinhalt in `backend/data/errors.log` protokolliert.
 
 Beispiel:
 
